@@ -1,0 +1,135 @@
+name: Build arm64 APK (custom package)
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_name:
+        description: applicationId
+        default: 'com.fppedqq.xzsnsbkt'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: '30.0.16248370'
+      PKG: ${{ inputs.package_name }}
+    steps:
+    - name: Checkout v2rayNG 2.4.10
+      uses: actions/checkout@v7
+      with:
+        repository: 2dust/v2rayNG
+        ref: e20a08af60cdf2fe6675421ddc7991f94b23e8e6
+        submodules: recursive
+        persist-credentials: false
+
+    - name: Patch package name
+      shell: bash
+      run: |
+        python3 - <<'PY'
+        import os, re, pathlib
+        pkg = os.environ["PKG"]
+        if not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+", pkg):
+            raise SystemExit("invalid package name: " + pkg)
+
+        def sub(path, old, new, count):
+            p = pathlib.Path(path)
+            s = p.read_text(encoding="utf-8")
+            if s.count(old) != count:
+                raise SystemExit(f"{path}: expected {count} of {old!r}, found {s.count(old)}")
+            p.write_text(s.replace(old, new), encoding="utf-8")
+
+        app = "V2rayNG/app/"
+        # Only applicationId changes. namespace (Java classes, JNI binding) stays com.v2ray.ang.
+        sub(app + "build.gradle.kts", 'applicationId = "com.v2ray.ang"', f'applicationId = "{pkg}"', 1)
+        # Launcher shortcuts hardcode the target package; targetClass must stay unchanged.
+        sub(app + "src/main/res/xml/shortcuts.xml",
+            'android:targetPackage="com.v2ray.ang"', f'android:targetPackage="{pkg}"', 4)
+        # isXray() guessed the core from the package prefix; a new name would change
+        # the SOCKS port and add an extra HTTP inbound.
+        sub(app + "src/main/java/com/v2ray/ang/util/Utils.kt",
+            'fun isXray(): Boolean = BuildConfig.APPLICATION_ID.startsWith("com.v2ray.ang")',
+            'fun isXray(): Boolean = true', 1)
+        PY
+        git diff --stat
+
+    - name: Setup Android SDK
+      uses: android-actions/setup-android@v4
+      with:
+        log-accepted-android-sdk-licenses: false
+        cmdline-tools-version: '14742923'
+        packages: 'platforms;android-37.1 build-tools;37.0.0 platform-tools'
+
+    - name: Install NDK
+      run: |
+        echo "y" | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=0 --install "ndk;$NDK_VERSION"
+        echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+    - name: Build libhevtun
+      run: |
+        bash compile-hevtun.sh
+        cp -r libs V2rayNG/app
+
+    - name: Download libv2ray
+      run: |
+        TAG=$(git -C AndroidLibXrayLite ls-remote --tags origin | awk -v h="$(git -C AndroidLibXrayLite rev-parse HEAD)" '$1==h {sub("refs/tags/","",$2); sub(/\^\{\}$/,"",$2); print $2; exit}')
+        test -n "$TAG"
+        curl -fL --retry 3 -o V2rayNG/app/libs/libv2ray.aar "https://github.com/2dust/AndroidLibXrayLite/releases/download/$TAG/libv2ray.aar"
+
+    - name: Setup Java
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: '21'
+
+    - name: Prepare signing key
+      env:
+        KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      run: |
+        KS="$RUNNER_TEMP/release.p12"
+        if [ -n "$KEYSTORE_BASE64" ]; then
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
+          PASS="$KEYSTORE_PASSWORD"
+        else
+          echo "::warning::No KEYSTORE_BASE64 secret; using a one-off key. A later build cannot update this install."
+          PASS=$(openssl rand -hex 16)
+          echo "::add-mask::$PASS"
+          keytool -genkeypair -keystore "$KS" -storetype PKCS12 -storepass "$PASS" -alias app \
+            -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=app"
+        fi
+        echo "KS=$KS" >> "$GITHUB_ENV"
+        echo "KS_PASS=$PASS" >> "$GITHUB_ENV"
+
+    - name: Build APK
+      working-directory: V2rayNG
+      run: |
+        echo "sdk.dir=$ANDROID_HOME" > local.properties
+        chmod 755 gradlew
+        ./gradlew licenseFdroidReleaseReport -PNDK_VERSION="$NDK_VERSION"
+        ./gradlew assemblePlaystoreRelease -PNDK_VERSION="$NDK_VERSION" -PABI_FILTERS=arm64-v8a \
+          -Pandroid.injected.signing.store.file="$KS" \
+          -Pandroid.injected.signing.store.password="$KS_PASS" \
+          -Pandroid.injected.signing.key.alias=app \
+          -Pandroid.injected.signing.key.password="$KS_PASS"
+
+    - name: Verify APK
+      run: |
+        APK=$(ls V2rayNG/app/build/outputs/apk/playstore/release/*arm64-v8a*.apk)
+        BT="$ANDROID_HOME/build-tools/37.0.0"
+        "$BT/aapt2" dump badging "$APK" > badging.txt
+        grep -E "^package:|targetSdkVersion|native-code" badging.txt
+        grep -q "^package: name='$PKG'" badging.txt
+        grep -q "targetSdkVersion:'37'" badging.txt
+        "$BT/apksigner" verify --verbose "$APK"
+        "$BT/zipalign" -c -P 16 4 "$APK"
+
+    - name: Upload APK
+      uses: actions/upload-artifact@v7
+      with:
+        name: arm64-v8a-apk
+        path: V2rayNG/app/build/outputs/apk/playstore/release/*arm64-v8a*.apk
+        if-no-files-found: error
