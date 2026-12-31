@@ -9,7 +9,7 @@ on:
         required: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -133,3 +133,14 @@ jobs:
         name: arm64-v8a-apk
         path: V2rayNG/app/build/outputs/apk/playstore/release/*arm64-v8a*.apk
         if-no-files-found: error
+    - name: Publish release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release create "v2.4.10-${{ github.run_number }}" \
+          V2rayNG/app/build/outputs/apk/playstore/release/*arm64-v8a*.apk \
+          --repo "$GITHUB_REPOSITORY" \
+          --title "v2rayNG 2.4.10 arm64" \
+          --notes "Based on https://github.com/2dust/v2rayNG (2.4.10); package name changed, see workflow file."
+
+        
