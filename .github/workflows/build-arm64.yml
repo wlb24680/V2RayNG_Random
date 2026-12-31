@@ -5,8 +5,16 @@ on:
     inputs:
       package_name:
         description: applicationId
-        default: 'com.rdjfzgr.yla'
+        default: 'com.fppedqq.xzsnsbkt'
         required: true
+      app_name:
+        description: App name
+        default: 'NetLink'
+        required: true
+      publish_release:
+        description: Publish a GitHub Release
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -17,6 +25,7 @@ jobs:
     env:
       NDK_VERSION: '30.0.16248370'
       PKG: ${{ inputs.package_name }}
+      APP_NAME: ${{ inputs.app_name }}
     steps:
     - name: Checkout v2rayNG 2.4.10
       uses: actions/checkout@v7
@@ -55,6 +64,92 @@ jobs:
             'fun isXray(): Boolean = true', 1)
         PY
         git diff --stat
+
+    - name: Checkout icon files from this repository
+      uses: actions/checkout@v7
+      with:
+        path: _custom
+        persist-credentials: false
+
+    - name: Patch app name and icon
+      shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/venv"
+        "$RUNNER_TEMP/venv/bin/pip" install -q pillow
+        "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+        import os, re, pathlib
+        from PIL import Image, ImageDraw
+
+        name = os.environ["APP_NAME"]
+        if name != name.strip() or not 0 < len(name) <= 30 or re.search(r"""[<>&'"\\/:*?|@%]""", name):
+            raise SystemExit("invalid app name: " + name)
+        res = pathlib.Path("V2rayNG/app/src/main/res")
+
+        total = 0
+        for f in res.glob("values*/strings.xml"):
+            s = f.read_text(encoding="utf-8")
+            s, n = re.subn(r">v2rayNG</string>", lambda m: ">" + name + "</string>", s)
+            f.write_text(s, encoding="utf-8")
+            total += n
+        if total < 10:
+            raise SystemExit(f"only {total} name strings found")
+
+        icon = pathlib.Path("_custom/icon.png")
+        if not icon.is_file():
+            print("::warning::icon.png not found in repository root; keeping the original icon")
+            raise SystemExit(0)
+        art = Image.open(icon).convert("RGBA")
+        side = max(art.size)
+        sq = Image.new("RGBA", (side, side))
+        sq.paste(art, ((side - art.width) // 2, (side - art.height) // 2))
+        opaque = sq.getchannel("A").getextrema()[0] == 255
+        bg = sq.getpixel((0, 0))[:3] if opaque else (255, 255, 255)
+
+        def centered(size, inner):
+            out = Image.new("RGBA", size)
+            a = sq.resize((inner, inner), Image.LANCZOS)
+            out.paste(a, ((size[0] - inner) // 2, (size[1] - inner) // 2), a)
+            return out
+
+        for d, k in {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}.items():
+            folder = res / f"mipmap-{d}"
+            legacy, canvas = round(48 * k), round(108 * k)
+            flat = Image.new("RGBA", (legacy, legacy), bg + (255,))
+            flat.alpha_composite(centered((legacy, legacy), legacy if opaque else round(legacy * 0.8)))
+            flat.save(folder / "ic_launcher.png")
+            mask = Image.new("L", (legacy * 4, legacy * 4))
+            ImageDraw.Draw(mask).ellipse((0, 0, legacy * 4 - 1, legacy * 4 - 1), fill=255)
+            flat.putalpha(mask.resize((legacy, legacy), Image.LANCZOS))
+            flat.save(folder / "ic_launcher_round.png")
+            # Adaptive icon: keep the artwork inside the area launchers do not crop.
+            centered((canvas, canvas), round((72 if opaque else 62) * k)).save(folder / "ic_launcher_foreground.png")
+
+        for fname in ("ic_banner.png", "ic_banner_foreground.png"):
+            path = res / "mipmap-xhdpi" / fname
+            size = Image.open(path).size
+            banner = Image.new("RGBA", size, bg + (255,) if fname == "ic_banner.png" else (0, 0, 0, 0))
+            banner.alpha_composite(centered(size, round(min(size) * 0.8)))
+            banner.save(path)
+
+        color = "#%02X%02X%02X" % bg
+        for n in ("ic_launcher_background", "ic_banner_background"):
+            f = res / "values" / f"{n}.xml"
+            s, c = re.subn(r">#[0-9A-Fa-f]{6,8}<", f">{color}<", f.read_text())
+            assert c == 1, f
+            f.write_text(s)
+
+        # A full-colour image is not usable as a themed (monochrome) layer.
+        f = res / "mipmap-anydpi-v26/ic_launcher.xml"
+        f.write_text(re.sub(r"\s*<monochrome [^>]*/>", "", f.read_text()))
+
+        # Optional white-on-transparent image for the notification / quick tile icon.
+        stat = pathlib.Path("_custom/stat_icon.png")
+        if stat.is_file():
+            im = Image.open(stat).convert("RGBA")
+            for f in res.glob("drawable-*/ic_stat_name.png"):
+                im.resize(Image.open(f).size, Image.LANCZOS).save(f)
+        PY
+        rm -rf _custom
 
     - name: Setup Android SDK
       uses: android-actions/setup-android@v4
@@ -124,6 +219,7 @@ jobs:
         grep -E "^package:|targetSdkVersion|native-code" badging.txt
         grep -q "^package: name='$PKG'" badging.txt
         grep -q "targetSdkVersion:'37'" badging.txt
+        grep -qxF "application-label:'$APP_NAME'" badging.txt
         "$BT/apksigner" verify --verbose "$APK"
         "$BT/zipalign" -c -P 16 4 "$APK"
 
@@ -133,14 +229,14 @@ jobs:
         name: arm64-v8a-apk
         path: V2rayNG/app/build/outputs/apk/playstore/release/*arm64-v8a*.apk
         if-no-files-found: error
+
     - name: Publish release
+      if: ${{ inputs.publish_release }}
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
         gh release create "v2.4.10-${{ github.run_number }}" \
           V2rayNG/app/build/outputs/apk/playstore/release/*arm64-v8a*.apk \
           --repo "$GITHUB_REPOSITORY" \
-          --title "v2rayNG 2.4.10 arm64" \
-          --notes "Based on https://github.com/2dust/v2rayNG (2.4.10); package name changed, see workflow file."
-
-        
+          --title "$APP_NAME 2.4.10 arm64" \
+          --notes "Based on https://github.com/2dust/v2rayNG (2.4.10, GPL-3.0). Package name, app name and icon changed; see the workflow file."
