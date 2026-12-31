@@ -5,7 +5,7 @@ on:
     inputs:
       package_name:
         description: applicationId
-        default: 'com.fppedqq.xzsnsbkt'
+        default: 'so.far.away'
         required: true
 
 permissions:
