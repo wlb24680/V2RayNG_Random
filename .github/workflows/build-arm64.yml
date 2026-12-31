@@ -5,7 +5,7 @@ on:
     inputs:
       package_name:
         description: applicationId
-        default: 'so.far.away'
+        default: 'com.rdjfzgr.yla'
         required: true
 
 permissions:
