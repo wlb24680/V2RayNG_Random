@@ -1,0 +1,610 @@
+diff --git a/V2rayNG/app/src/main/AndroidManifest.xml b/V2rayNG/app/src/main/AndroidManifest.xml
+index 726a36b2..c8444656 100644
+--- a/V2rayNG/app/src/main/AndroidManifest.xml
++++ b/V2rayNG/app/src/main/AndroidManifest.xml
+@@ -169,6 +169,9 @@
+         <activity
+             android:name=".ui.mobile.LogcatActivity"
+             android:exported="false" />
++        <activity
++            android:name=".ui.mobile.CfOptimizeActivity"
++            android:exported="false" />
+         <activity
+             android:name=".ui.tv.logcat.TvLogcatActivity"
+             android:windowSoftInputMode="stateUnchanged|adjustResize"
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/CfOptimizeActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/CfOptimizeActivity.kt
+new file mode 100644
+index 00000000..98b181a1
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/CfOptimizeActivity.kt
+@@ -0,0 +1,116 @@
++package com.v2ray.ang.ui.mobile
++
++import android.widget.Toast
++import androidx.activity.viewModels
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.WindowInsets
++import androidx.compose.foundation.layout.fillMaxSize
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.navigationBarsPadding
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.rememberScrollState
++import androidx.compose.foundation.verticalScroll
++import androidx.compose.material3.Button
++import androidx.compose.material3.LinearProgressIndicator
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.Scaffold
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.unit.dp
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import com.v2ray.ang.R
++import com.v2ray.ang.ui.mobile.base.BaseComponentActivity
++import com.v2ray.ang.ui.mobile.compose.AppTopBar
++import com.v2ray.ang.ui.mobile.compose.ItemDivider
++import com.v2ray.ang.util.CfScanner
++import com.v2ray.ang.vm.CfOptimizeViewModel
++
++class CfOptimizeActivity : BaseComponentActivity() {
++    private val viewModel: CfOptimizeViewModel by viewModels()
++
++
++    @Composable
++    override fun ScreenContent() {
++        val state by viewModel.uiState.collectAsStateWithLifecycle()
++        Scaffold(
++            contentWindowInsets = WindowInsets(0),
++            topBar = {
++                AppTopBar(title = stringResource(R.string.title_cf_optimize), onBackClick = { finish() })
++            }
++        ) { innerPadding ->
++            Column(
++                modifier = Modifier
++                    .fillMaxSize()
++                    .padding(innerPadding)
++                    .verticalScroll(rememberScrollState())
++                    .navigationBarsPadding()
++                    .padding(16.dp),
++                verticalArrangement = Arrangement.spacedBy(12.dp)
++            ) {
++                Text(
++                    stringResource(R.string.cf_current_node, state.nodeName),
++                    style = MaterialTheme.typography.titleMedium
++                )
++                Text(stringResource(R.string.cf_hint), style = MaterialTheme.typography.bodySmall)
++                Text(stringResource(stageText(state.stage)))
++                if (state.running) {
++                    LinearProgressIndicator(Modifier.fillMaxWidth())
++                    OutlinedButton(onClick = { viewModel.stop() }) {
++                        Text(stringResource(R.string.cf_stop))
++                    }
++                } else if (state.stage != CfOptimizeViewModel.Stage.UNSUPPORTED) {
++                    Button(onClick = { viewModel.start() }) {
++                        Text(stringResource(R.string.cf_start))
++                    }
++                }
++                state.results.forEach { result ->
++                    ResultRow(result, enabled = !state.running) {
++                        if (viewModel.apply(result.ip)) {
++                            Toast.makeText(this@CfOptimizeActivity, R.string.cf_saved, Toast.LENGTH_LONG).show()
++                            finish()
++                        }
++                    }
++                    ItemDivider()
++                }
++            }
++        }
++    }
++
++    @Composable
++    private fun ResultRow(result: CfScanner.Result, enabled: Boolean, onUse: () -> Unit) {
++        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
++            Column(Modifier.weight(1f)) {
++                Text("${result.ip}  ${result.colo}", style = MaterialTheme.typography.bodyLarge)
++                Text(
++                    stringResource(
++                        R.string.cf_result,
++                        result.latencyMs.toInt(),
++                        result.lossPercent,
++                        result.speedKBps?.let { "$it KB/s" } ?: "-"
++                    ),
++                    style = MaterialTheme.typography.bodySmall
++                )
++            }
++            Button(onClick = onUse, enabled = enabled) {
++                Text(stringResource(R.string.cf_use))
++            }
++        }
++    }
++
++    private fun stageText(stage: CfOptimizeViewModel.Stage): Int = when (stage) {
++        CfOptimizeViewModel.Stage.IDLE -> R.string.cf_stage_idle
++        CfOptimizeViewModel.Stage.UNSUPPORTED -> R.string.cf_stage_unsupported
++        CfOptimizeViewModel.Stage.PINGING -> R.string.cf_stage_pinging
++        CfOptimizeViewModel.Stage.VERIFYING -> R.string.cf_stage_verifying
++        CfOptimizeViewModel.Stage.SPEED -> R.string.cf_stage_speed
++        CfOptimizeViewModel.Stage.DONE -> R.string.cf_stage_done
++        CfOptimizeViewModel.Stage.NOT_FOUND -> R.string.cf_stage_not_found
++    }
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/main/MainActivity.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/main/MainActivity.kt
+index 741c0c1b..4e0fbb96 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/main/MainActivity.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/main/MainActivity.kt
+@@ -23,6 +23,7 @@ import com.v2ray.ang.helper.QRCodeScanContract
+ import com.v2ray.ang.ui.mobile.AboutActivity
+ import com.v2ray.ang.ui.mobile.BackupActivity
+ import com.v2ray.ang.ui.mobile.CheckUpdateActivity
++import com.v2ray.ang.ui.mobile.CfOptimizeActivity
+ import com.v2ray.ang.ui.mobile.LogcatActivity
+ import com.v2ray.ang.ui.mobile.PerAppProxyActivity
+ import com.v2ray.ang.ui.mobile.RoutingSettingActivity
+@@ -157,6 +158,7 @@ open class MainActivity : HelperBaseComponentActivity() {
+             MainDestination.UserAssets -> Intent(this, UserAssetActivity::class.java)
+             MainDestination.Settings -> Intent(this, SettingsActivity::class.java)
+             MainDestination.Logcat -> Intent(this, LogcatActivity::class.java)
++            MainDestination.CfOptimize -> Intent(this, CfOptimizeActivity::class.java)
+             MainDestination.CheckUpdate -> Intent(this, CheckUpdateActivity::class.java)
+             MainDestination.BackupRestore -> Intent(this, BackupActivity::class.java)
+             MainDestination.About -> Intent(this, AboutActivity::class.java)
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/main/component/MainDrawer.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/main/component/MainDrawer.kt
+index a2dea3be..cecf2082 100644
+--- a/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/main/component/MainDrawer.kt
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/ui/mobile/main/component/MainDrawer.kt
+@@ -40,6 +40,7 @@ enum class MainDestination(@DrawableRes val iconRes: Int, @StringRes val labelRe
+     Routing(R.drawable.ic_routing_24dp, R.string.routing_settings_title),
+     UserAssets(R.drawable.ic_file_24dp, R.string.title_user_asset_setting),
+     Settings(R.drawable.ic_settings_24dp, R.string.title_settings),
++    CfOptimize(R.drawable.ic_routing_24dp, R.string.title_cf_optimize),
+     Promotion(R.drawable.ic_promotion_24dp, R.string.title_pref_promotion),
+     Logcat(R.drawable.ic_logcat_24dp, R.string.title_logcat),
+     CheckUpdate(R.drawable.ic_check_update_24dp, R.string.update_check_for_update),
+@@ -52,6 +53,7 @@ internal val primaryDrawerItems = listOf(
+     MainDestination.PerAppProxy,
+     MainDestination.Routing,
+     MainDestination.UserAssets,
++    MainDestination.CfOptimize,
+     MainDestination.Settings
+ )
+ 
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/util/CfScanner.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/util/CfScanner.kt
+new file mode 100644
+index 00000000..80f37a44
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/util/CfScanner.kt
+@@ -0,0 +1,170 @@
++package com.v2ray.ang.util
++
++import java.io.IOException
++import java.net.InetSocketAddress
++import java.net.Socket
++import javax.net.ssl.SNIHostName
++import javax.net.ssl.SSLSocket
++import javax.net.ssl.SSLSocketFactory
++import kotlin.random.Random
++
++/** Finds fast Cloudflare edge addresses for a domain served through Cloudflare. No Android dependencies. */
++object CfScanner {
++    /** https://www.cloudflare.com/ips/ (IPv4). */
++    val IPV4_RANGES = listOf(
++        "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "104.16.0.0/13", "104.24.0.0/14",
++        "108.162.192.0/18", "131.0.72.0/22", "141.101.64.0/18", "162.158.0.0/15", "172.64.0.0/13",
++        "173.245.48.0/20", "188.114.96.0/20", "190.93.240.0/20", "197.234.240.0/22", "198.41.128.0/17"
++    )
++
++    private const val SPEED_HOST = "speed.cloudflare.com"
++    private val IPV4 = Regex("""^((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)$""")
++
++    data class Target(val port: Int, val tls: Boolean, val sni: String, val host: String)
++
++    data class Result(
++        val ip: String,
++        val latencyMs: Long,
++        val lossPercent: Int,
++        val colo: String = "",
++        /** KB/s, null when not measured. */
++        val speedKBps: Long? = null,
++    )
++
++    private fun toLong(ip: String): Long = ip.split('.').fold(0L) { acc, part -> acc * 256 + part.toLong() }
++
++    private fun toIp(value: Long): String = (3 downTo 0).joinToString(".") { ((value shr (it * 8)) and 255).toString() }
++
++    private fun bounds(cidr: String): LongRange {
++        val (base, bits) = cidr.split('/')
++        val size = 1L shl (32 - bits.toInt())
++        val start = toLong(base) / size * size
++        return start until start + size
++    }
++
++    fun isCloudflareIp(ip: String): Boolean =
++        IPV4.matches(ip) && IPV4_RANGES.any { toLong(ip) in bounds(it) }
++
++    /** Picks distinct addresses spread over the /24 blocks of all ranges. */
++    fun randomCandidates(count: Int, random: Random = Random.Default): List<String> {
++        val blocks = IPV4_RANGES.flatMap { cidr -> bounds(cidr).step(256).toList() }.shuffled(random)
++        return blocks.take(count).map { toIp(it + random.nextInt(1, 255)) }
++    }
++
++    fun isDomain(value: String?): Boolean =
++        !value.isNullOrBlank() && '.' in value && ':' !in value && !IPV4.matches(value)
++
++    /** Builds the probe target, or returns null when the profile has no domain to keep after swapping the address. */
++    fun target(port: Int?, security: String?, sni: String?, host: String?, server: String?): Target? {
++        if (port == null || port !in 1..65535) return null
++        val tls = when (security.orEmpty().lowercase()) {
++            "tls" -> true
++            "", "none" -> false
++            else -> return null // REALITY cannot be carried by a CDN.
++        }
++        val firstHost = host?.split(',')?.firstOrNull()?.trim()
++        val serverName = listOf(sni, firstHost, server).firstOrNull { isDomain(it) } ?: return null
++        val httpHost = if (firstHost.isNullOrBlank()) serverName else firstHost
++        return Target(port, tls, serverName, httpHost)
++    }
++
++    /** Median TCP connect time over [attempts]; null if every attempt failed. */
++    fun tcpPing(ip: String, port: Int, attempts: Int = 3, timeoutMs: Int = 1500): Result? {
++        val times = (1..attempts).mapNotNull {
++            try {
++                Socket().use { socket ->
++                    val start = System.nanoTime()
++                    socket.connect(InetSocketAddress(ip, port), timeoutMs)
++                    (System.nanoTime() - start) / 1_000_000
++                }
++            } catch (_: IOException) {
++                null
++            }
++        }.sorted()
++        if (times.isEmpty()) return null
++        return Result(ip, times[times.size / 2], (attempts - times.size) * 100 / attempts)
++    }
++
++    private fun open(ip: String, port: Int, tls: Boolean, sni: String, timeoutMs: Int): Socket {
++        val raw = Socket()
++        try {
++            raw.connect(InetSocketAddress(ip, port), timeoutMs)
++            raw.soTimeout = timeoutMs
++            if (!tls) return raw
++            val socket = (SSLSocketFactory.getDefault() as SSLSocketFactory)
++                .createSocket(raw, sni, port, true) as SSLSocket
++            socket.sslParameters = socket.sslParameters.apply {
++                serverNames = listOf(SNIHostName(sni))
++                endpointIdentificationAlgorithm = "HTTPS"
++            }
++            socket.startHandshake()
++            return socket
++        } catch (e: Exception) {
++            raw.close()
++            throw e
++        }
++    }
++
++    private fun request(socket: Socket, host: String, path: String) {
++        val text = "GET $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n"
++        socket.getOutputStream().apply {
++            write(text.toByteArray(Charsets.US_ASCII))
++            flush()
++        }
++    }
++
++    fun parseColo(response: String): String? {
++        if (!response.startsWith("HTTP/1.1 200")) return null
++        return Regex("""(?m)^colo=([A-Z]{3})""").find(response)?.groupValues?.get(1)
++    }
++
++    /** Checks that [ip] is a Cloudflare edge that serves the target's domain; returns the data center code. */
++    fun verify(ip: String, target: Target, timeoutMs: Int = 3000): String? = try {
++        open(ip, target.port, target.tls, target.sni, timeoutMs).use { socket ->
++            request(socket, target.host, "/cdn-cgi/trace")
++            val input = socket.getInputStream()
++            val buffer = ByteArray(4096)
++            var length = 0
++            val deadline = System.nanoTime() + timeoutMs * 1_000_000L
++            while (length < buffer.size && System.nanoTime() < deadline) {
++                val read = input.read(buffer, length, buffer.size - length)
++                if (read < 0) break
++                length += read
++            }
++            parseColo(String(buffer, 0, length, Charsets.US_ASCII))
++        }
++    } catch (_: Exception) {
++        null
++    }
++
++    /** Download speed in KB/s from Cloudflare's speed test endpoint through [ip]. */
++    fun speed(ip: String, bytes: Int = 3_000_000, maxMillis: Long = 6000): Long? = try {
++        open(ip, 443, true, SPEED_HOST, 3000).use { socket ->
++            request(socket, SPEED_HOST, "/__down?bytes=$bytes")
++            val input = socket.getInputStream()
++            val buffer = ByteArray(16 * 1024)
++            val first = input.read(buffer)
++            if (first < 0 || !String(buffer, 0, first, Charsets.US_ASCII).startsWith("HTTP/1.1 200")) {
++                null
++            } else {
++                var total = 0L
++                val start = System.nanoTime()
++                var elapsed = 0L
++                while (elapsed < maxMillis) {
++                    val read = input.read(buffer)
++                    if (read < 0) break
++                    total += read
++                    elapsed = (System.nanoTime() - start) / 1_000_000
++                }
++                if (total == 0L) null else total * 1000 / 1024 / elapsed.coerceAtLeast(1)
++            }
++        }
++    } catch (_: Exception) {
++        null
++    }
++
++    /** Lowest loss first, then fastest download, then lowest latency. */
++    fun rank(results: List<Result>): List<Result> = results.sortedWith(
++        compareBy<Result> { it.lossPercent }.thenByDescending { it.speedKBps ?: -1L }.thenBy { it.latencyMs }
++    )
++}
+diff --git a/V2rayNG/app/src/main/java/com/v2ray/ang/vm/CfOptimizeViewModel.kt b/V2rayNG/app/src/main/java/com/v2ray/ang/vm/CfOptimizeViewModel.kt
+new file mode 100644
+index 00000000..41096631
+--- /dev/null
++++ b/V2rayNG/app/src/main/java/com/v2ray/ang/vm/CfOptimizeViewModel.kt
+@@ -0,0 +1,135 @@
++package com.v2ray.ang.vm
++
++import androidx.lifecycle.ViewModel
++import androidx.lifecycle.viewModelScope
++import com.v2ray.ang.dto.entities.ProfileItem
++import com.v2ray.ang.enums.EConfigType
++import com.v2ray.ang.enums.NetworkType
++import com.v2ray.ang.handler.MmkvManager
++import com.v2ray.ang.handler.SettingsChangeManager
++import com.v2ray.ang.util.CfScanner
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.async
++import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.flow.update
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.sync.Semaphore
++import kotlinx.coroutines.sync.withPermit
++import kotlinx.coroutines.withContext
++
++class CfOptimizeViewModel : ViewModel() {
++    enum class Stage { IDLE, UNSUPPORTED, PINGING, VERIFYING, SPEED, DONE, NOT_FOUND }
++
++    data class UiState(
++        val nodeName: String = "",
++        val stage: Stage = Stage.IDLE,
++        val results: List<CfScanner.Result> = emptyList(),
++        val running: Boolean = false,
++    )
++
++    private val profile: ProfileItem? =
++        MmkvManager.getSelectServer()?.let { MmkvManager.decodeServerConfig(it) }
++    private val target: CfScanner.Target? = profile?.let { targetOf(it) }
++    private var job: Job? = null
++
++    private val state = MutableStateFlow(
++        UiState(
++            nodeName = profile?.remarks.orEmpty(),
++            stage = if (target == null) Stage.UNSUPPORTED else Stage.IDLE,
++        )
++    )
++    val uiState = state.asStateFlow()
++
++    private fun targetOf(item: ProfileItem): CfScanner.Target? {
++        val types = setOf(EConfigType.VMESS, EConfigType.VLESS, EConfigType.TROJAN, EConfigType.SHADOWSOCKS)
++        val networks = setOf(
++            NetworkType.WS, NetworkType.HTTP_UPGRADE, NetworkType.XHTTP,
++            NetworkType.GRPC, NetworkType.H2, NetworkType.HTTP
++        )
++        val network = NetworkType.fromString(item.network)
++        if (item.configType !in types || network !in networks) return null
++        val host = if (network == NetworkType.GRPC) item.authority else item.host
++        return CfScanner.target(item.serverPort?.toIntOrNull(), item.security, item.sni, host, item.server)
++    }
++
++    fun start() {
++        val probe = target ?: return
++        if (state.value.running) return
++        job = viewModelScope.launch {
++            state.update { it.copy(running = true, stage = Stage.PINGING, results = emptyList()) }
++            try {
++                val reachable = parallel(CfScanner.randomCandidates(CANDIDATES), 32) {
++                    CfScanner.tcpPing(it, probe.port)
++                }
++                state.update { it.copy(stage = Stage.VERIFYING) }
++                val verified = parallel(CfScanner.rank(reachable).take(VERIFY), 8) { result ->
++                    CfScanner.verify(result.ip, probe)?.let { result.copy(colo = it) }
++                }
++                var best = CfScanner.rank(verified).take(KEEP)
++                if (best.isEmpty()) {
++                    state.update { it.copy(stage = Stage.NOT_FOUND) }
++                    return@launch
++                }
++                state.update { it.copy(stage = Stage.SPEED, results = best) }
++                // One download at a time so the measurements do not share bandwidth.
++                best = best.map { result ->
++                    withContext(Dispatchers.IO) { result.copy(speedKBps = CfScanner.speed(result.ip)) }
++                }
++                state.update { it.copy(stage = Stage.DONE, results = CfScanner.rank(best)) }
++            } finally {
++                state.update { it.copy(running = false) }
++            }
++        }
++    }
++
++    fun stop() {
++        job?.cancel()
++        state.update { it.copy(running = false, stage = Stage.IDLE) }
++    }
++
++    private suspend fun <T> parallel(
++        items: List<T>,
++        limit: Int,
++        block: (T) -> CfScanner.Result?
++    ): List<CfScanner.Result> = coroutineScope {
++        val gate = Semaphore(limit)
++        items.map { item ->
++            async(Dispatchers.IO) { gate.withPermit { block(item) } }
++        }.awaitAll().filterNotNull()
++    }
++
++    /**
++     * Saves a copy that connects to [ip] but keeps the original domain for SNI and Host, and selects it.
++     * The copy goes to the default group so that subscription updates do not remove it.
++     */
++    fun apply(ip: String): Boolean {
++        val source = profile ?: return false
++        val probe = target ?: return false
++        val grpc = NetworkType.fromString(source.network) == NetworkType.GRPC
++        val copy = source.copy(
++            subscriptionId = "",
++            addedTime = System.currentTimeMillis(),
++            remarks = "${source.remarks.substringBefore(" | CF ")} | CF $ip",
++            description = null,
++            server = ip,
++            sni = if (probe.tls && source.sni.isNullOrBlank()) probe.sni else source.sni,
++            host = if (!grpc && source.host.isNullOrBlank()) probe.host else source.host,
++            authority = if (grpc && source.authority.isNullOrBlank()) probe.host else source.authority,
++        )
++        val guid = MmkvManager.encodeServerConfig("", copy)
++        MmkvManager.setSelectServer(guid)
++        SettingsChangeManager.makeSetupGroupTab()
++        SettingsChangeManager.makeRestartService()
++        return true
++    }
++
++    private companion object {
++        const val CANDIDATES = 200
++        const val VERIFY = 40
++        const val KEEP = 5
++    }
++}
+diff --git a/V2rayNG/app/src/main/res/values-zh-rCN/strings_cf.xml b/V2rayNG/app/src/main/res/values-zh-rCN/strings_cf.xml
+new file mode 100644
+index 00000000..4ec0e70c
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values-zh-rCN/strings_cf.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="title_cf_optimize">Cloudflare IP 优选</string>
++    <string name="cf_current_node">当前节点：%1$s</string>
++    <string name="cf_hint">仅适用于套了 Cloudflare CDN 的节点。请先断开连接再测速。每次最多消耗约 15 MB 流量。</string>
++    <string name="cf_start">开始优选</string>
++    <string name="cf_stop">停止</string>
++    <string name="cf_use">使用</string>
++    <string name="cf_result">延迟 %1$d ms · 丢包 %2$d%% · %3$s</string>
++    <string name="cf_saved">已另存为新节点并选中，请重新连接</string>
++    <string name="cf_stage_idle">准备就绪</string>
++    <string name="cf_stage_unsupported">当前节点不支持：需要 WS、HTTPUpgrade、XHTTP、gRPC 或 H2 传输，并带有域名。</string>
++    <string name="cf_stage_pinging">正在测试延迟…</string>
++    <string name="cf_stage_verifying">正在用节点域名验证…</string>
++    <string name="cf_stage_speed">正在测试下载速度…</string>
++    <string name="cf_stage_done">完成</string>
++    <string name="cf_stage_not_found">没有可用 IP：节点域名可能未接入 Cloudflare，或当前网络拦截了测试。</string>
++</resources>
+diff --git a/V2rayNG/app/src/main/res/values/strings_cf.xml b/V2rayNG/app/src/main/res/values/strings_cf.xml
+new file mode 100644
+index 00000000..47d12408
+--- /dev/null
++++ b/V2rayNG/app/src/main/res/values/strings_cf.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="title_cf_optimize">Cloudflare IP optimization</string>
++    <string name="cf_current_node">Selected node: %1$s</string>
++    <string name="cf_hint">For CDN nodes behind Cloudflare only. Disconnect first. A run downloads up to about 15 MB.</string>
++    <string name="cf_start">Start</string>
++    <string name="cf_stop">Stop</string>
++    <string name="cf_use">Use</string>
++    <string name="cf_result">Latency %1$d ms · loss %2$d%% · %3$s</string>
++    <string name="cf_saved">Saved as a new node and selected. Reconnect to apply.</string>
++    <string name="cf_stage_idle">Ready</string>
++    <string name="cf_stage_unsupported">The selected node is not supported. It needs WS, HTTPUpgrade, XHTTP, gRPC or H2 transport and a domain.</string>
++    <string name="cf_stage_pinging">Testing latency…</string>
++    <string name="cf_stage_verifying">Verifying the node domain…</string>
++    <string name="cf_stage_speed">Testing download speed…</string>
++    <string name="cf_stage_done">Done</string>
++    <string name="cf_stage_not_found">No usable IP. The domain may not be on Cloudflare, or the network blocked the test.</string>
++</resources>
+diff --git a/V2rayNG/app/src/test/java/com/v2ray/ang/util/CfScannerTest.kt b/V2rayNG/app/src/test/java/com/v2ray/ang/util/CfScannerTest.kt
+new file mode 100644
+index 00000000..34d54c4b
+--- /dev/null
++++ b/V2rayNG/app/src/test/java/com/v2ray/ang/util/CfScannerTest.kt
+@@ -0,0 +1,63 @@
++package com.v2ray.ang.util
++
++import org.junit.jupiter.api.Assertions.assertEquals
++import org.junit.jupiter.api.Assertions.assertFalse
++import org.junit.jupiter.api.Assertions.assertNull
++import org.junit.jupiter.api.Assertions.assertTrue
++import org.junit.jupiter.api.Test
++import kotlin.random.Random
++
++class CfScannerTest {
++    @Test
++    fun rangeMembership() {
++        assertTrue(CfScanner.isCloudflareIp("104.16.0.1"))
++        assertTrue(CfScanner.isCloudflareIp("172.71.255.254"))
++        assertFalse(CfScanner.isCloudflareIp("172.72.0.1"))
++        assertFalse(CfScanner.isCloudflareIp("8.8.8.8"))
++        assertFalse(CfScanner.isCloudflareIp("example.com"))
++    }
++
++    @Test
++    fun candidatesAreDistinctCloudflareAddresses() {
++        val ips = CfScanner.randomCandidates(500, Random(1))
++        assertEquals(500, ips.toSet().size)
++        assertTrue(ips.all { CfScanner.isCloudflareIp(it) })
++    }
++
++    @Test
++    fun targetKeepsTheDomain() {
++        assertEquals(
++            CfScanner.Target(443, true, "a.example.com", "a.example.com"),
++            CfScanner.target(443, "tls", null, null, "a.example.com")
++        )
++        assertEquals(
++            CfScanner.Target(8443, true, "s.example.com", "h.example.com"),
++            CfScanner.target(8443, "tls", "s.example.com", "h.example.com", "104.16.0.1")
++        )
++        assertEquals(
++            CfScanner.Target(80, false, "h.example.com", "h.example.com"),
++            CfScanner.target(80, "", "", "h.example.com,x.example.com", "104.16.0.1")
++        )
++    }
++
++    @Test
++    fun targetRejectsUnsupportedProfiles() {
++        assertNull(CfScanner.target(443, "reality", "a.example.com", null, "1.2.3.4"))
++        assertNull(CfScanner.target(443, "tls", null, null, "104.16.0.1"))
++        assertNull(CfScanner.target(null, "tls", null, null, "a.example.com"))
++    }
++
++    @Test
++    fun coloParsing() {
++        assertEquals("HKG", CfScanner.parseColo("HTTP/1.1 200 OK\r\n\r\nfl=1\ncolo=HKG\n"))
++        assertNull(CfScanner.parseColo("HTTP/1.1 403 Forbidden\r\n\r\ncolo=HKG\n"))
++    }
++
++    @Test
++    fun ranking() {
++        val lossy = CfScanner.Result("a", 10, 33, speedKBps = 9000)
++        val slow = CfScanner.Result("b", 20, 0, speedKBps = 100)
++        val fast = CfScanner.Result("c", 90, 0, speedKBps = 5000)
++        assertEquals(listOf(fast, slow, lossy), CfScanner.rank(listOf(lossy, slow, fast)))
++    }
++}
