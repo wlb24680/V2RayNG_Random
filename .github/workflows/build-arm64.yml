@@ -149,6 +149,8 @@ jobs:
             for f in res.glob("drawable-*/ic_stat_name.png"):
                 im.resize(Image.open(f).size, Image.LANCZOS).save(f)
         PY
+        # Added features, shipped as a patch in this repository.
+        git apply --verbose _custom/cf-optimize.patch
         rm -rf _custom
 
     - name: Setup Android SDK
@@ -198,6 +200,13 @@ jobs:
         fi
         echo "KS=$KS" >> "$GITHUB_ENV"
         echo "KS_PASS=$PASS" >> "$GITHUB_ENV"
+
+    - name: Unit test added features
+      working-directory: V2rayNG
+      run: |
+        echo "sdk.dir=$ANDROID_HOME" > local.properties
+        chmod 755 gradlew
+        ./gradlew testPlaystoreDebugUnitTest --tests 'com.v2ray.ang.util.CfScannerTest' -PNDK_VERSION="$NDK_VERSION" -PABI_FILTERS=arm64-v8a
 
     - name: Build APK
       working-directory: V2rayNG
